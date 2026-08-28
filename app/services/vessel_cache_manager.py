@@ -336,9 +336,17 @@ class VesselCacheManager:
         type_filter = ship_type.strip().lower() if ship_type else None
         operator_lower = operator.strip().lower() if operator else None
 
+        # If real live ships are in cache, prioritize them by excluding static baseline mock ships
+        live_count = sum(1 for s in self._ships.values() if s.is_live)
+        filter_out_mock = (live_count > 0) if only_live is None else only_live
+
         for ship in self._ships.values():
             # Skip vessels without valid coordinates (lat=0, lon=0)
             if abs(ship.lat) < 0.001 and abs(ship.lon) < 0.001:
+                continue
+
+            # Exclude mock baseline vessels when real live vessels are active
+            if filter_out_mock and not ship.is_live:
                 continue
 
             # Bounding box filter

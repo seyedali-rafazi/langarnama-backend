@@ -58,27 +58,57 @@ class AISStreamService:
 
     async def _connect_with_fallback(self):
         """
-        Attempts to connect with configured proxy, direct connection (bypassing dead system proxies),
-        or common local proxy ports (V2Ray / Clash / Nekoray / etc.).
+        Attempts to connect directly (bypassing dead OS system proxies), with configured proxy,
+        or via common active local proxy ports (V2Ray / Clash / Nekoray / etc.).
         """
+        import os
+        import socket
+
+        connect_timeout = getattr(settings, "AISSTREAM_CONNECT_TIMEOUT_SECONDS", 25.0)
+
+        # 1. Attempt Direct Connection first (explicitly bypassing dead Windows registry system proxies)
+        saved_no_proxy = os.environ.get("no_proxy")
+        try:
+            os.environ["no_proxy"] = "*"
+            logger.info("Attempting direct connection to AISStream (bypassing dead system proxies)...")
+            ws = await websockets.connect(
+                settings.AISSTREAM_WS_URL,
+                open_timeout=connect_timeout,
+                ping_interval=20,
+                ping_timeout=20,
+                close_timeout=10,
+            )
+            logger.info("Connected to AISStream directly.")
+            return ws
+        except Exception as e:
+            logger.debug(f"Direct connection attempt failed: {e}")
+        finally:
+            if saved_no_proxy is not None:
+                os.environ["no_proxy"] = saved_no_proxy
+            else:
+                os.environ.pop("no_proxy", None)
+
+        # 2. Attempt Configured or Active Local Proxies
         candidate_proxies = []
         if settings.AISSTREAM_PROXY:
             candidate_proxies.append(settings.AISSTREAM_PROXY)
 
-        # Direct connection (None bypasses dead OS system proxies)
-        candidate_proxies.append(None)
-
-        # Common local HTTP proxy ports used in restricted networks
-        for port in [10809, 7890, 20809, 10808]:
-            p_url = f"http://127.0.0.1:{port}"
-            if p_url not in candidate_proxies:
-                candidate_proxies.append(p_url)
+        for port in [10809, 7890, 20809, 10808, 1080, 8080]:
+            try:
+                s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                s.settimeout(0.3)
+                if s.connect_ex(("127.0.0.1", port)) == 0:
+                    p_url = f"http://127.0.0.1:{port}"
+                    if p_url not in candidate_proxies:
+                        candidate_proxies.append(p_url)
+                s.close()
+            except Exception:
+                pass
 
         last_exc = None
-        connect_timeout = getattr(settings, "AISSTREAM_CONNECT_TIMEOUT_SECONDS", 25.0)
-
         for proxy in candidate_proxies:
             try:
+                logger.info(f"Attempting AISStream connection via proxy: {proxy}...")
                 ws = await websockets.connect(
                     settings.AISSTREAM_WS_URL,
                     proxy=proxy,
@@ -87,18 +117,15 @@ class AISStreamService:
                     ping_timeout=20,
                     close_timeout=10,
                 )
-                if proxy:
-                    logger.info(f"Connected to AISStream via proxy: {proxy}")
-                else:
-                    logger.info("Connected to AISStream directly.")
+                logger.info(f"Connected to AISStream via proxy: {proxy}")
                 return ws
             except Exception as e:
                 last_exc = e
-                logger.debug(f"Websocket connect attempt (proxy={proxy}) failed: {e}")
+                logger.debug(f"Proxy websocket connect attempt ({proxy}) failed: {e}")
 
         if last_exc:
             raise last_exc
-        raise RuntimeError("Failed to establish WebSocket connection to AISStream")
+        raise RuntimeError("Failed to establish WebSocket connection to AISStream directly or via proxy")
 
     async def _run_loop(self):
         if not settings.AISSTREAM_API_KEY:

@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     )
     AISSTREAM_WS_URL: str = "wss://stream.aisstream.io/v0/stream"
     AISSTREAM_RECONNECT_DELAY_SECONDS: float = 5.0
-    AISSTREAM_CONNECT_TIMEOUT_SECONDS: float = 15.0
+    AISSTREAM_CONNECT_TIMEOUT_SECONDS: float = 25.0
     AISSTREAM_PROXY: Optional[str] = None
 
     # Default Bounding Box Filter for AISStream (latitude, longitude)

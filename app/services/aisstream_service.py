@@ -58,24 +58,39 @@ class AISStreamService:
 
     async def _connect_with_fallback(self):
         """
-        Attempts to connect with configured proxy or directly (bypassing dead system proxies).
+        Attempts to connect with configured proxy, direct connection (bypassing dead system proxies),
+        or common local proxy ports (V2Ray / Clash / Nekoray / etc.).
         """
-        proxy_options = []
+        candidate_proxies = []
         if settings.AISSTREAM_PROXY:
-            proxy_options.append(settings.AISSTREAM_PROXY)
-        # Always allow direct connection
-        proxy_options.append(None)
+            candidate_proxies.append(settings.AISSTREAM_PROXY)
+
+        # Direct connection (None bypasses dead OS system proxies)
+        candidate_proxies.append(None)
+
+        # Common local HTTP proxy ports used in restricted networks
+        for port in [10809, 7890, 20809, 10808]:
+            p_url = f"http://127.0.0.1:{port}"
+            if p_url not in candidate_proxies:
+                candidate_proxies.append(p_url)
 
         last_exc = None
-        for proxy in proxy_options:
+        connect_timeout = getattr(settings, "AISSTREAM_CONNECT_TIMEOUT_SECONDS", 25.0)
+
+        for proxy in candidate_proxies:
             try:
                 ws = await websockets.connect(
                     settings.AISSTREAM_WS_URL,
                     proxy=proxy,
+                    open_timeout=connect_timeout,
                     ping_interval=20,
-                    ping_timeout=15,
+                    ping_timeout=20,
                     close_timeout=10,
                 )
+                if proxy:
+                    logger.info(f"Connected to AISStream via proxy: {proxy}")
+                else:
+                    logger.info("Connected to AISStream directly.")
                 return ws
             except Exception as e:
                 last_exc = e
@@ -115,7 +130,14 @@ class AISStreamService:
                     async for message_raw in ws:
                         if not self._running:
                             break
-                        message_str = message_raw if isinstance(message_raw, str) else message_raw.decode("utf-8", errors="ignore")
+                        if isinstance(message_raw, bytes):
+                            try:
+                                import gzip
+                                message_str = gzip.decompress(message_raw).decode("utf-8", errors="ignore")
+                            except Exception:
+                                message_str = message_raw.decode("utf-8", errors="ignore")
+                        else:
+                            message_str = str(message_raw)
                         self._process_message(message_str)
 
             except asyncio.CancelledError:

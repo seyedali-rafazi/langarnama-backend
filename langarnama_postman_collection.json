@@ -1,0 +1,634 @@
+{
+  "info": {
+    "_postman_id": "c8e17b32-9842-4e2a-b6d1-72f10d9e831a",
+    "name": "Langarnama Vessel Tracking API",
+    "description": "Official Postman collection for the Langarnama Maritime AIS Vessel Tracking API.\n\n### Overview\nLangarnama provides real-time vessel telemetry, spatial filtering, navigation particulars, port registry, coastal monitoring stations (VTS/AIS), and high-frequency WebSocket streams powered by [AISStream.io](https://aisstream.io).\n\n### Environments & Base URLs\n- **Local Backend**: `http://localhost:8000` (WebSocket: `ws://localhost:8000`)\n- **Frontend Proxy**: `http://localhost:5173/api/v1`\n- **API Version**: `/api/v1`",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "version": "1.1.0"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8000",
+      "type": "string"
+    },
+    {
+      "key": "apiPrefix",
+      "value": "/api/v1",
+      "type": "string"
+    },
+    {
+      "key": "sampleShipId",
+      "value": "SH1001",
+      "type": "string"
+    },
+    {
+      "key": "sampleMmsi",
+      "value": "422036100",
+      "type": "string"
+    },
+    {
+      "key": "samplePortCode",
+      "value": "IRBND",
+      "type": "string"
+    },
+    {
+      "key": "sampleStationId",
+      "value": "CS001",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. System & Health",
+      "item": [
+        {
+          "name": "Root Discovery & Endpoints",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test(\"Root info contains valid metadata\", function () {",
+                  "    var jsonData = pm.response.json();",
+                  "    pm.expect(jsonData.status).to.eql(\"online\");",
+                  "    pm.expect(jsonData.provider).to.eql(\"aisstream.io\");",
+                  "    pm.expect(jsonData.endpoints).to.be.an(\"object\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/",
+              "host": ["{{baseUrl}}"],
+              "path": [""]
+            },
+            "description": "Returns top-level API metadata, provider information, and directory of available service endpoints."
+          },
+          "response": []
+        },
+        {
+          "name": "Health Check & AISStream Metrics",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test(\"Service is healthy and reports cache stats\", function () {",
+                  "    var jsonData = pm.response.json();",
+                  "    pm.expect(jsonData.status).to.eql(\"healthy\");",
+                  "    pm.expect(jsonData.provider).to.eql(\"aisstream.io\");",
+                  "    pm.expect(jsonData.total_cached_vessels).to.be.a(\"number\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["health"]
+            },
+            "description": "Provides service health, AISStream ingestion state, and active vessel cache counts."
+          },
+          "response": []
+        },
+        {
+          "name": "Fleet Telemetry Stats Summary",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test(\"Stats schema matches\", function () {",
+                  "    var jsonData = pm.response.json();",
+                  "    pm.expect(jsonData.total_ships).to.be.a(\"number\");",
+                  "    pm.expect(jsonData.active_underway).to.be.a(\"number\");",
+                  "    pm.expect(jsonData.anchored_moored).to.be.a(\"number\");",
+                  "    pm.expect(jsonData.by_type).to.be.an(\"object\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}{{apiPrefix}}/stats",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "stats"]
+            },
+            "description": "Returns operational statistics, active vs anchored breakdown, average vessel speed, vessel type distribution, and uptime metrics."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "2. Vessels & Fleet (AIS)",
+      "item": [
+        {
+          "name": "List All Active Vessels",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test(\"Contains vessel array and pagination metadata\", function () {",
+                  "    var jsonData = pm.response.json();",
+                  "    pm.expect(jsonData.ships).to.be.an(\"array\");",
+                  "    pm.expect(jsonData.total).to.be.a(\"number\");",
+                  "    if (jsonData.ships.length > 0) {",
+                  "        pm.collectionVariables.set(\"sampleShipId\", jsonData.ships[0].id);",
+                  "        pm.collectionVariables.set(\"sampleMmsi\", jsonData.ships[0].mmsi);",
+                  "    }",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}{{apiPrefix}}/ships",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "ships"]
+            },
+            "description": "Retrieves the full active vessel registry across all monitored waters with zero latency from memory cache."
+          },
+          "response": []
+        },
+        {
+          "name": "Filter Vessels by Bounding Box (Persian Gulf)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}{{apiPrefix}}/ships?lamin=24.0&lomin=48.0&lamax=30.0&lomax=57.0",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "ships"],
+              "query": [
+                {
+                  "key": "lamin",
+                  "value": "24.0",
+                  "description": "Minimum latitude"
+                },
+                {
+                  "key": "lomin",
+                  "value": "48.0",
+                  "description": "Minimum longitude"
+                },
+                {
+                  "key": "lamax",
+                  "value": "30.0",
+                  "description": "Maximum latitude"
+                },
+                {
+                  "key": "lomax",
+                  "value": "57.0",
+                  "description": "Maximum longitude"
+                }
+              ]
+            },
+            "description": "Filters vessels within the designated geographic bounding box coordinates."
+          },
+          "response": []
+        },
+        {
+          "name": "Filter Vessels by Type (Tankers)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}{{apiPrefix}}/ships?ship_type=tanker",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "ships"],
+              "query": [
+                {
+                  "key": "ship_type",
+                  "value": "tanker",
+                  "description": "Options: tanker, cargo, fishing, passenger, tug, military"
+                }
+              ]
+            },
+            "description": "Filters vessels by maritime category classification."
+          },
+          "response": []
+        },
+        {
+          "name": "Search Vessels (Name / MMSI / Callsign)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}{{apiPrefix}}/ships?search=Dena",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "ships"],
+              "query": [
+                {
+                  "key": "search",
+                  "value": "Dena",
+                  "description": "Search query matching vessel name, MMSI, callsign, or destination port"
+                }
+              ]
+            },
+            "description": "Searches vessels across name, MMSI, callsign, and destination fields."
+          },
+          "response": []
+        },
+        {
+          "name": "Filter by Speed Range (knots)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}{{apiPrefix}}/ships?min_speed=5.0&max_speed=25.0",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "ships"],
+              "query": [
+                {
+                  "key": "min_speed",
+                  "value": "5.0",
+                  "description": "Minimum speed in knots"
+                },
+                {
+                  "key": "max_speed",
+                  "value": "25.0",
+                  "description": "Maximum speed in knots"
+                }
+              ]
+            },
+            "description": "Filters vessels travelling within the specified speed bracket."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Vessel Details by ID / MMSI",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test(\"Returns complete vessel particulars\", function () {",
+                  "    var jsonData = pm.response.json();",
+                  "    pm.expect(jsonData.id).to.be.a(\"string\");",
+                  "    pm.expect(jsonData.mmsi).to.be.a(\"string\");",
+                  "    pm.expect(jsonData.lat).to.be.a(\"number\");",
+                  "    pm.expect(jsonData.lon).to.be.a(\"number\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}{{apiPrefix}}/ships/{{sampleShipId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "ships", "{{sampleShipId}}"]
+            },
+            "description": "Retrieves comprehensive vessel specifications, dimensions (A/B/C/D), draft, rate of turn (ROT), course over ground (COG), speed, destination, ETA, and voyage route."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Vessel Trajectory / Wake Waypoints",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test(\"Returns coordinate waypoint array\", function () {",
+                  "    var jsonData = pm.response.json();",
+                  "    pm.expect(jsonData.points).to.be.an(\"array\");",
+                  "    pm.expect(jsonData.count).to.be.a(\"number\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}{{apiPrefix}}/ships/{{sampleShipId}}/track",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "ships", "{{sampleShipId}}", "track"]
+            },
+            "description": "Returns historical breadcrumb waypoint coordinates `[[lat, lon], ...]` representing the vessel track/wake."
+          },
+          "response": []
+        },
+        {
+          "name": "AISStream Stream Connection Health",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test(\"Reports AISStream stream health\", function () {",
+                  "    var jsonData = pm.response.json();",
+                  "    pm.expect(jsonData.running).to.be.a(\"boolean\");",
+                  "    pm.expect(jsonData.api_key_configured).to.be.a(\"boolean\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}{{apiPrefix}}/ships/stream/status",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "ships", "stream", "status"]
+            },
+            "description": "Checks the real-time background WebSocket stream connection to aisstream.io, message throughput, and error metrics."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "3. Ports & Harbors",
+      "item": [
+        {
+          "name": "List All Ports",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test(\"Returns ports list\", function () {",
+                  "    var jsonData = pm.response.json();",
+                  "    pm.expect(jsonData.ports).to.be.an(\"array\");",
+                  "    pm.expect(jsonData.total).to.be.a(\"number\");",
+                  "    if (jsonData.ports.length > 0) {",
+                  "        pm.collectionVariables.set(\"samplePortCode\", jsonData.ports[0].locode);",
+                  "    }",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}{{apiPrefix}}/ports",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "ports"]
+            },
+            "description": "Returns commercial ports and terminals including UN/LOCODE, city, coordinates, berths, and maximum draft."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Port Details by UN/LOCODE",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test(\"Port details contain valid UN/LOCODE\", function () {",
+                  "    var jsonData = pm.response.json();",
+                  "    pm.expect(jsonData.locode).to.be.a(\"string\");",
+                  "    pm.expect(jsonData.name).to.be.a(\"string\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}{{apiPrefix}}/ports/{{samplePortCode}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "ports", "{{samplePortCode}}"]
+            },
+            "description": "Retrieves port particulars using UN/LOCODE identifier (e.g. `IRBND` for Shahid Rajaee / Bandar Abbas, `IRBSR` for Bushehr, `IRCHB` for Chabahar)."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "4. Coastal Stations & VTS",
+      "item": [
+        {
+          "name": "List Coastal Stations",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test(\"Returns coastal stations list\", function () {",
+                  "    var jsonData = pm.response.json();",
+                  "    pm.expect(jsonData.stations).to.be.an(\"array\");",
+                  "    pm.expect(jsonData.total).to.be.a(\"number\");",
+                  "    if (jsonData.stations.length > 0) {",
+                  "        pm.collectionVariables.set(\"sampleStationId\", jsonData.stations[0].id);",
+                  "    }",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}{{apiPrefix}}/stations",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "stations"]
+            },
+            "description": "Lists coastal monitoring infrastructure including Vessel Traffic Service (VTS), AIS Base Stations, Lighthouses, and Coastal Radars."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Coastal Station Details",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test(\"Returns station details\", function () {",
+                  "    var jsonData = pm.response.json();",
+                  "    pm.expect(jsonData.id).to.be.a(\"string\");",
+                  "    pm.expect(jsonData.type).to.be.a(\"string\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}{{apiPrefix}}/stations/{{sampleStationId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "stations", "{{sampleStationId}}"]
+            },
+            "description": "Retrieves operating frequency, radar/AIS coverage radius (NM), operating authority (PMO/NIOC), and operational status."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "5. Real-time WebSocket Stream",
+      "item": [
+        {
+          "name": "Live Vessels WebSocket Protocol Info",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}{{apiPrefix}}/ws/live",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "ws", "live"]
+            },
+            "description": "### WebSocket Endpoint\n`ws://localhost:8000/api/v1/ws/live` (or `wss://www.langarnama.ir/api/v1/ws/live`)\n\n### Query Parameters\n- `lamin`, `lomin`, `lamax`, `lomax` (optional initial bounding box)\n- `ship_type` (optional filter)\n\n### Dynamic Subscriptions\nClients can push JSON frames through the open socket to update the active viewport on map pan/zoom:\n```json\n{\n  \"lamin\": 25.0,\n  \"lomin\": 50.0,\n  \"lamax\": 30.0,\n  \"lomax\": 60.0,\n  \"ship_type\": \"tanker\",\n  \"search\": \"Dena\"\n}\n```\n\n### Stream Frequency\nPushes fleet payloads every 3 seconds or immediately when filters/bounding box change."
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}

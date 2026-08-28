@@ -407,6 +407,7 @@ class VesselCacheManager:
                     lastUpdate=ship.lastUpdate,
                     country=ship.country,
                     flag=ship.flag,
+                    is_live=ship.is_live,
                 )
             )
 

@@ -11,7 +11,7 @@ High-performance, async **FastAPI** backend that ingests, enriches, caches, and 
 - 🛡️ **Offline & Resilient Guard**: Pre-seeded with rich baseline Iranian and Middle Eastern fleet data (`iran_ships.json`), plus automatic reconnection with exponential backoff.
 - 🎯 **Domain-Enriched Telemetry**: Automatically categorizes vessel types (Tanker, Cargo, Fishing, Passenger, Tug, Military), calculates speeds, headings, dimensions, and wake breadcrumbs.
 - 🌐 **Interactive Documentation**: Built-in interactive Swagger UI (`/docs`) and ReDoc (`/redoc`).
-- 🔄 **Real-Time Client WebSocket**: Live WebSocket endpoint (`/api/v1/ws/live`) with dynamic client bounding-box filtering for Mapbox/Deck.GL clients.
+- 🔄 **Real-Time Client WebSocket**: Live WebSocket endpoint (`/api/v1/ws/live`) with dynamic client bounding-box filtering for MapLibre/Deck.GL clients.
 - 📍 **Spatial & Attribute Filtering**: Full support for bounding box coordinates (`lamin`, `lomin`, `lamax`, `lomax`), MMSI, callsign, vessel name, operator, and speed ranges.
 
 ---

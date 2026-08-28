@@ -30,6 +30,7 @@ class Ship(BaseModel):
     lastUpdate: str = Field(description="ISO 8601 UTC timestamp of last AIS report")
     country: Optional[str] = Field(default=None, description="Flag / country of registration")
     flag: Optional[str] = Field(default=None, description="Flag emoji or 2-letter code")
+    is_live: bool = Field(default=False, description="True if received via live AISStream stream")
 
 
 class ShipDetail(Ship):
@@ -40,7 +41,6 @@ class ShipDetail(Ship):
     dimension_b: Optional[int] = Field(default=None, description="Distance from stern to reference point")
     dimension_c: Optional[int] = Field(default=None, description="Distance from port to reference point")
     dimension_d: Optional[int] = Field(default=None, description="Distance from starboard to reference point")
-    is_live: bool = Field(default=True, description="True if received via live AISStream stream")
 
 
 class ShipListResponse(BaseModel):

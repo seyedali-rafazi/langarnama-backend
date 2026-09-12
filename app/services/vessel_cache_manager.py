@@ -22,10 +22,26 @@ class VesselCacheManager:
         self._ships: Dict[str, ShipDetail] = {}
         self._mmsi_to_id: Dict[str, str] = {}
         self._last_update_time: Optional[int] = None
+        self._last_hourly_update: Optional[int] = None
+        self._next_hourly_update: Optional[int] = None
         self._start_time: float = time.time()
         self._messages_processed: int = 0
         self._last_message_iso: Optional[str] = None
+        self._disk_cache_path: Path = self._find_cache_file()
         self.ensure_baseline_loaded()
+
+    def _find_cache_file(self) -> Path:
+        candidates = [
+            Path(__file__).resolve().parent.parent / "data" / "vessel_cache.json",
+            Path.cwd() / "backend" / "app" / "data" / "vessel_cache.json",
+            Path.cwd() / "app" / "data" / "vessel_cache.json",
+        ]
+        for p in candidates:
+            if p.parent.exists():
+                return p
+        fallback = Path(__file__).resolve().parent.parent / "data" / "vessel_cache.json"
+        fallback.parent.mkdir(parents=True, exist_ok=True)
+        return fallback
 
     def _find_ships_file(self) -> Optional[Path]:
         candidates = [
@@ -39,21 +55,133 @@ class VesselCacheManager:
                 return p
         return None
 
-    def ensure_baseline_loaded(self):
-        """Loads baseline vessels from json if registry is empty."""
-        if self._ships:
-            return
+    def load_from_disk(self) -> int:
+        """Loads cached vessels from persistent disk storage if available."""
+        cache_path = self._disk_cache_path or self._find_cache_file()
+        if not cache_path.exists():
+            return 0
 
+        try:
+            with open(cache_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+
+            raw_ships = data.get("ships", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
+            loaded_count = 0
+            for item in raw_ships:
+                try:
+                    ship_obj = ShipDetail(**item)
+                    self._ships[ship_obj.id] = ship_obj
+                    if ship_obj.mmsi:
+                        self._mmsi_to_id[str(ship_obj.mmsi)] = ship_obj.id
+                    loaded_count += 1
+                except Exception:
+                    continue
+
+            if loaded_count > 0:
+                self._last_update_time = int(time.time())
+                if isinstance(data, dict) and data.get("last_hourly_update"):
+                    self._last_hourly_update = data["last_hourly_update"]
+                    self._next_hourly_update = self._last_hourly_update + 3600
+                logger.info(f"Loaded {loaded_count} cached vessels from persistent disk cache: {cache_path.name}")
+            return loaded_count
+        except Exception as e:
+            logger.error(f"Failed to load vessel cache from {cache_path}: {e}")
+            return 0
+
+    def save_to_disk(self) -> bool:
+        """Flushes all currently cached vessels to persistent disk storage."""
+        cache_path = self._disk_cache_path or self._find_cache_file()
+        try:
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = cache_path.with_suffix(".json.tmp")
+            now_epoch = int(time.time())
+
+            payload = {
+                "version": "1.0",
+                "saved_at_epoch": now_epoch,
+                "saved_at_iso": datetime.now(timezone.utc).isoformat(),
+                "last_hourly_update": self._last_hourly_update or now_epoch,
+                "next_hourly_update": (self._last_hourly_update or now_epoch) + 3600,
+                "total_vessels": len(self._ships),
+                "ships": [s.model_dump() for s in self._ships.values()],
+            }
+
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(payload, f, ensure_ascii=False)
+
+            tmp_path.replace(cache_path)
+            logger.info(f"Successfully persisted {len(self._ships)} vessels to disk cache: {cache_path.name}")
+            return True
+        except Exception as e:
+            logger.error(f"Failed to save vessel cache to disk: {e}")
+            return False
+
+    def perform_hourly_maintenance(self) -> Dict[str, Any]:
+        """
+        Executes the 1-hour cache refresh & maintenance cycle:
+        1. Prunes dead/stale vessels inactive for > 24 hours.
+        2. Persists current full fleet state to disk.
+        3. Updates cache timestamps.
+        """
+        now = time.time()
+        stale_threshold_seconds = 24 * 3600  # 24 hours
+        stale_ids = []
+
+        for ship_id, ship in list(self._ships.items()):
+            if not ship.is_live:
+                continue  # Never prune baseline ships
+            try:
+                dt = datetime.fromisoformat(ship.lastUpdate.replace("Z", "+00:00"))
+                age = now - dt.timestamp()
+                if age > stale_threshold_seconds:
+                    stale_ids.append(ship_id)
+            except Exception:
+                pass
+
+        for sid in stale_ids:
+            s = self._ships.pop(sid, None)
+            if s and s.mmsi in self._mmsi_to_id:
+                self._mmsi_to_id.pop(s.mmsi, None)
+
+        self._last_hourly_update = int(now)
+        self._next_hourly_update = self._last_hourly_update + 3600
+        saved = self.save_to_disk()
+
+        logger.info(
+            f"Hourly cache maintenance: pruned {len(stale_ids)} stale vessels, "
+            f"{len(self._ships)} active vessels retained and persisted."
+        )
+
+        return {
+            "pruned_stale_vessels": len(stale_ids),
+            "total_cached_vessels": len(self._ships),
+            "saved_to_disk": saved,
+            "last_hourly_update": self._last_hourly_update,
+            "next_hourly_update": self._next_hourly_update,
+        }
+
+    def ensure_baseline_loaded(self):
+        """Loads baseline vessels from disk cache and json baseline."""
+        # 1. First restore disk cache if available
+        self.load_from_disk()
+
+        # 2. Ensure baseline reference vessels (iran_ships.json) are present
         ships_path = self._find_ships_file()
         if ships_path:
             try:
                 with open(ships_path, "r", encoding="utf-8") as f:
                     raw_ships = json.load(f)
+                    added_baseline = 0
                     for item in raw_ships:
+                        ship_id = str(item.get("id"))
+                        mmsi = str(item.get("mmsi"))
+                        if ship_id in self._ships or mmsi in self._mmsi_to_id:
+                            continue
+
                         ship_obj = ShipDetail(
-                            id=str(item.get("id")),
+                            id=ship_id,
                             name=str(item.get("name", "Unknown Vessel")),
-                            mmsi=str(item.get("mmsi")),
+                            mmsi=mmsi,
                             operator=str(item.get("operator", "Independent")),
                             shipType=self._normalize_ship_type(item.get("shipType")),
                             lat=float(item.get("lat", 0.0)),
@@ -72,9 +200,11 @@ class VesselCacheManager:
                         )
                         self._ships[ship_obj.id] = ship_obj
                         self._mmsi_to_id[ship_obj.mmsi] = ship_obj.id
+                        added_baseline += 1
 
                     self._last_update_time = int(time.time())
-                    logger.info(f"Loaded {len(self._ships)} baseline vessels from {ships_path.name}")
+                    if added_baseline > 0:
+                        logger.info(f"Loaded {added_baseline} baseline vessels from {ships_path.name}")
             except Exception as e:
                 logger.error(f"Failed to load baseline ships from {ships_path}: {e}")
 
@@ -336,17 +466,13 @@ class VesselCacheManager:
         type_filter = ship_type.strip().lower() if ship_type else None
         operator_lower = operator.strip().lower() if operator else None
 
-        # If real live ships are in cache, prioritize them by excluding static baseline mock ships
-        live_count = sum(1 for s in self._ships.values() if s.is_live)
-        filter_out_mock = (live_count > 0) if only_live is None else only_live
-
         for ship in self._ships.values():
             # Skip vessels without valid coordinates (lat=0, lon=0)
             if abs(ship.lat) < 0.001 and abs(ship.lon) < 0.001:
                 continue
 
-            # Exclude mock baseline vessels when real live vessels are active
-            if filter_out_mock and not ship.is_live:
+            # Only filter out non-live vessels if caller explicitly requested only_live=True
+            if only_live is True and not ship.is_live:
                 continue
 
             # Bounding box filter
@@ -500,6 +626,10 @@ class VesselCacheManager:
             "messages_processed": self._messages_processed,
             "last_message_time": self._last_message_iso,
             "last_update_epoch": self._last_update_time,
+            "last_hourly_update": self._last_hourly_update,
+            "next_hourly_update": self._next_hourly_update,
+            "disk_cache_file": str(self._disk_cache_path) if self._disk_cache_path else None,
+            "disk_cached": self._disk_cache_path.exists() if self._disk_cache_path else False,
             "uptime_seconds": round(time.time() - self._start_time, 1),
         }
 

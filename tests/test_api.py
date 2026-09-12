@@ -191,3 +191,44 @@ def test_vessel_cache_upsert_logic():
     assert static_ship.imo == 9876543
     assert static_ship.draft_m == 12.5
     assert static_ship.destination_port == "BANDAR ABBAS"
+
+
+def test_vessel_cache_disk_persistence(tmp_path):
+    # Set disk cache path to temporary test directory
+    test_cache_file = tmp_path / "vessel_cache.json"
+    original_path = vessel_cache_manager._disk_cache_path
+    try:
+        vessel_cache_manager._disk_cache_path = test_cache_file
+        assert vessel_cache_manager.save_to_disk() is True
+        assert test_cache_file.exists()
+
+        # Check loading
+        vessel_cache_manager._ships.clear()
+        vessel_cache_manager._mmsi_to_id.clear()
+        loaded = vessel_cache_manager.load_from_disk()
+        assert loaded > 0
+        assert len(vessel_cache_manager._ships) == loaded
+    finally:
+        vessel_cache_manager._disk_cache_path = original_path
+        vessel_cache_manager.ensure_baseline_loaded()
+
+
+def test_vessel_cache_hourly_maintenance():
+    summary = vessel_cache_manager.perform_hourly_maintenance()
+    assert "pruned_stale_vessels" in summary
+    assert "total_cached_vessels" in summary
+    assert "last_hourly_update" in summary
+    assert "next_hourly_update" in summary
+    assert summary["next_hourly_update"] == summary["last_hourly_update"] + 3600
+
+
+@pytest.mark.asyncio
+async def test_refresh_cache_endpoint():
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post("/api/v1/ships/cache/refresh")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "success"
+        assert "details" in data
+        assert "total_cached_vessels" in data["details"]

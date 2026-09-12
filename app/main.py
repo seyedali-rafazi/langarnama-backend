@@ -1,6 +1,8 @@
+import asyncio
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 
 from .api.v1.router import api_v1_router
@@ -23,16 +25,34 @@ async def lifespan(app: FastAPI):
     else:
         logger.warning("AISStream API Key: Not Configured (Using baseline fallback)")
 
-    # Ensure baseline data loaded
+    # Ensure baseline data and persistent disk cache loaded
     vessel_cache_manager.ensure_baseline_loaded()
 
     # Start real-time AISStream WebSocket ingestion worker
     aisstream_service.start()
 
+    # Start 1-hour scheduled cache maintenance background task
+    async def hourly_cache_worker():
+        while True:
+            try:
+                await asyncio.sleep(3600)  # Every 1 hour
+                logger.info("Executing scheduled 1-hour vessel cache maintenance and disk flush...")
+                summary = vessel_cache_manager.perform_hourly_maintenance()
+                logger.info(f"1-hour vessel cache maintenance completed: {summary}")
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                logger.error(f"Error in 1-hour vessel cache maintenance: {e}")
+
+    hourly_cache_task = asyncio.create_task(hourly_cache_worker())
+
     yield
 
     # Shutdown
     logger.info("Shutting down backend services...")
+    hourly_cache_task.cancel()
+    # Ensure current fleet state is persisted to disk on shutdown
+    vessel_cache_manager.save_to_disk()
     await aisstream_service.stop()
 
 
@@ -44,6 +64,9 @@ app = FastAPI(
     docs_url="/docs",
     redoc_url="/redoc",
 )
+
+# Gzip compression for all JSON / API responses > 1KB (reduces fleet size by ~90%)
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 # Configure CORS for Vite & React Frontend
 app.add_middleware(

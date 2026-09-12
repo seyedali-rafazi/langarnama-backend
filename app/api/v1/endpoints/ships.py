@@ -1,6 +1,6 @@
 import time
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Response
 
 from ....core.config import settings
 from ....schemas.ship import Ship, ShipDetail, ShipListResponse, ShipTrackResponse
@@ -22,8 +22,23 @@ async def get_stream_status():
     return status
 
 
+@router.post("/cache/refresh", response_model=Dict[str, Any])
+async def refresh_cache():
+    """
+    Triggers an immediate 1-hour cache maintenance cycle:
+    pruning dead vessels, updating timestamps, and flushing all vessels to disk.
+    """
+    summary = vessel_cache_manager.perform_hourly_maintenance()
+    return {
+        "status": "success",
+        "message": "Vessel cache updated and persisted to disk",
+        "details": summary,
+    }
+
+
 @router.get("", response_model=ShipListResponse)
 async def list_ships(
+    response: Response,
     lamin: Optional[float] = Query(default=None, description="Lower latitude bound"),
     lomin: Optional[float] = Query(default=None, description="Lower longitude bound"),
     lamax: Optional[float] = Query(default=None, description="Upper latitude bound"),
@@ -38,7 +53,11 @@ async def list_ships(
     """
     Returns list of active maritime vessels matching spatial bounding box and attribute filters.
     Data is served with zero-latency from in-memory registry updated live via AISStream.io.
+    Responses include HTTP 1-hour cache headers.
     """
+    # Instruct clients, CDNs, and browser caches to cache for 1 hour
+    response.headers["Cache-Control"] = "public, max-age=3600, stale-while-revalidate=600"
+
     ships = vessel_cache_manager.get_ships(
         lamin=lamin,
         lomin=lomin,

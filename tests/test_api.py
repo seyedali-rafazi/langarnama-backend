@@ -232,3 +232,23 @@ async def test_refresh_cache_endpoint():
         assert data["status"] == "success"
         assert "details" in data
         assert "total_cached_vessels" in data["details"]
+
+
+@pytest.mark.asyncio
+async def test_ship_query_limit_and_fleet_cap():
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        # 1. Custom small limit
+        res_limit_5 = await client.get("/api/v1/ships?limit=5")
+        assert res_limit_5.status_code == 200
+        data_limit_5 = res_limit_5.json()
+        assert len(data_limit_5["ships"]) <= 5
+
+        # 2. Max limit cap (cannot exceed 10000)
+        res_default = await client.get("/api/v1/ships")
+        assert res_default.status_code == 200
+        data_default = res_default.json()
+        assert len(data_default["ships"]) <= 10000
+
+        # 3. Cache registry size does not exceed MAX_CACHED_VESSELS
+        assert len(vessel_cache_manager._ships) <= 10000

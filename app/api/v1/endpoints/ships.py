@@ -49,10 +49,12 @@ async def list_ships(
     min_speed: Optional[float] = Query(default=None, description="Minimum speed in knots"),
     max_speed: Optional[float] = Query(default=None, description="Maximum speed in knots"),
     only_live: Optional[bool] = Query(default=None, description="Filter only vessels updated via live AIS stream"),
+    limit: Optional[int] = Query(default=10000, le=10000, description="Max vessels to return (not more than 10,000)"),
 ):
     """
     Returns list of active maritime vessels matching spatial bounding box and attribute filters.
     Data is served with zero-latency from in-memory registry updated live via AISStream.io.
+    Strictly capped at a maximum of 10,000 vessels to keep memory well under production container limits.
     Responses include HTTP 1-hour cache headers.
     """
     # Instruct clients, CDNs, and browser caches to cache for 1 hour
@@ -69,6 +71,7 @@ async def list_ships(
         min_speed=min_speed,
         max_speed=max_speed,
         only_live=only_live,
+        limit=limit,
     )
 
     return ShipListResponse(

@@ -92,6 +92,7 @@ async def websocket_live_vessels(
                     lomax=filters.get("lomax"),
                     ship_type=filters.get("ship_type"),
                     search=filters.get("search"),
+                    limit=10000,
                 )
 
                 payload = ShipListResponse(

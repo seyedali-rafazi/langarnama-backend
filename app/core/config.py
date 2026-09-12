@@ -46,9 +46,10 @@ class Settings(BaseSettings):
         "ExtendedClassBPositionReport",
     ]
 
-    # In-Memory Cache & Track Limits
-    SHIP_INACTIVE_TIMEOUT_SECONDS: int = 3600
-    MAX_TRACK_POINTS_PER_SHIP: int = 100
+    # In-Memory Cache & Fleet Limits (Keeps Render memory strictly under 512MB)
+    MAX_CACHED_VESSELS: int = 10000
+    SHIP_INACTIVE_TIMEOUT_SECONDS: int = 7200
+    MAX_TRACK_POINTS_PER_SHIP: int = 30
     FALLBACK_SAMPLE_DATA: bool = True
 
     # Default Bounding Box for queries

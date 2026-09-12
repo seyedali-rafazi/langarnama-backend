@@ -55,6 +55,36 @@ class VesselCacheManager:
                 return p
         return None
 
+    def _prune_cache_if_needed(self, target_size: Optional[int] = None):
+        """
+        Ensures in-memory vessel registry does not exceed MAX_CACHED_VESSELS (default 10,000).
+        Evicts oldest live vessels by lastUpdate, preserving baseline reference ships.
+        """
+        max_cap = target_size or getattr(settings, "MAX_CACHED_VESSELS", 10000)
+        if len(self._ships) <= max_cap:
+            return
+
+        # Evict down to max_cap - 500 to avoid pruning on every single message
+        to_evict_count = len(self._ships) - max_cap + 500
+        live_ships = [
+            (ship_id, s.lastUpdate or "")
+            for ship_id, s in self._ships.items()
+            if s.is_live
+        ]
+        # Sort oldest first
+        live_ships.sort(key=lambda x: x[1])
+
+        evicted_count = 0
+        for ship_id, _ in live_ships[:to_evict_count]:
+            s = self._ships.pop(ship_id, None)
+            if s and s.mmsi in self._mmsi_to_id:
+                self._mmsi_to_id.pop(s.mmsi, None)
+            evicted_count += 1
+
+        logger.info(
+            f"Auto-pruned {evicted_count} oldest live vessels from cache to enforce fleet limit (remaining: {len(self._ships)})."
+        )
+
     def load_from_disk(self) -> int:
         """Loads cached vessels from persistent disk storage if available."""
         cache_path = self._disk_cache_path or self._find_cache_file()
@@ -66,6 +96,11 @@ class VesselCacheManager:
                 data = json.load(f)
 
             raw_ships = data.get("ships", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
+            max_cap = getattr(settings, "MAX_CACHED_VESSELS", 10000)
+            if len(raw_ships) > max_cap:
+                # Sort descending by lastUpdate to keep the freshest 10,000 vessels
+                raw_ships = sorted(raw_ships, key=lambda s: s.get("lastUpdate", ""), reverse=True)[:max_cap]
+
             loaded_count = 0
             for item in raw_ships:
                 try:
@@ -92,6 +127,9 @@ class VesselCacheManager:
         """Flushes all currently cached vessels to persistent disk storage."""
         cache_path = self._disk_cache_path or self._find_cache_file()
         try:
+            # Ensure fleet stays within MAX_CACHED_VESSELS before disk flush
+            self._prune_cache_if_needed()
+
             cache_path.parent.mkdir(parents=True, exist_ok=True)
             tmp_path = cache_path.with_suffix(".json.tmp")
             now_epoch = int(time.time())
@@ -119,19 +157,21 @@ class VesselCacheManager:
     def perform_hourly_maintenance(self) -> Dict[str, Any]:
         """
         Executes the 1-hour cache refresh & maintenance cycle:
-        1. Prunes dead/stale vessels inactive for > 24 hours.
-        2. Persists current full fleet state to disk.
-        3. Updates cache timestamps.
+        1. Prunes dead/stale vessels inactive for > SHIP_INACTIVE_TIMEOUT_SECONDS (default 2 hours).
+        2. Enforces MAX_CACHED_VESSELS cap (default 10,000).
+        3. Persists current full fleet state to disk.
+        4. Updates cache timestamps.
         """
         now = time.time()
-        stale_threshold_seconds = 24 * 3600  # 24 hours
+        stale_threshold_seconds = getattr(settings, "SHIP_INACTIVE_TIMEOUT_SECONDS", 7200)
         stale_ids = []
 
         for ship_id, ship in list(self._ships.items()):
             if not ship.is_live:
                 continue  # Never prune baseline ships
             try:
-                dt = datetime.fromisoformat(ship.lastUpdate.replace("Z", "+00:00"))
+                raw_time = (ship.lastUpdate or "").replace("Z", "+00:00").replace(" +0000 UTC", "+00:00")
+                dt = datetime.fromisoformat(raw_time)
                 age = now - dt.timestamp()
                 if age > stale_threshold_seconds:
                     stale_ids.append(ship_id)
@@ -142,6 +182,9 @@ class VesselCacheManager:
             s = self._ships.pop(sid, None)
             if s and s.mmsi in self._mmsi_to_id:
                 self._mmsi_to_id.pop(s.mmsi, None)
+
+        # Enforce max cached vessels cap
+        self._prune_cache_if_needed()
 
         self._last_hourly_update = int(now)
         self._next_hourly_update = self._last_hourly_update + 3600
@@ -293,30 +336,36 @@ class VesselCacheManager:
         existing = self._ships.get(ship_id)
         if existing:
             # Check if vessel has moved to add waypoint
-            path = list(existing.path)
+            path = existing.path or []
+            max_points = getattr(settings, "MAX_TRACK_POINTS_PER_SHIP", 30)
             if not path or (abs(path[-1][0] - lat) > 0.0001 or abs(path[-1][1] - lon) > 0.0001):
+                path = list(path)
                 path.append([lat, lon])
-                if len(path) > settings.MAX_TRACK_POINTS_PER_SHIP:
+                if len(path) > max_points:
                     path.pop(0)
 
-            updated = existing.model_copy(
-                update={
-                    "lat": lat,
-                    "lon": lon,
-                    "heading_deg": hdg,
-                    "speed_kts": spd,
-                    "cog": cog if cog is not None else existing.cog,
-                    "rot": rot if rot is not None else existing.rot,
-                    "nav_status": nav_status if nav_status is not None else existing.nav_status,
-                    "name": ship_name if (ship_name and not existing.name) else existing.name,
-                    "path": path,
-                    "lastUpdate": timestamp,
-                    "is_live": True,
-                }
-            )
-            self._ships[ship_id] = updated
-            return updated
+            # In-place update to eliminate high GC churn and memory bloat
+            existing.lat = lat
+            existing.lon = lon
+            existing.heading_deg = hdg
+            existing.speed_kts = spd
+            if cog is not None:
+                existing.cog = cog
+            if rot is not None:
+                existing.rot = rot
+            if nav_status is not None:
+                existing.nav_status = nav_status
+            if ship_name and not existing.name:
+                existing.name = ship_name
+            existing.path = path
+            existing.lastUpdate = timestamp
+            existing.is_live = True
+            return existing
         else:
+            # Enforce fleet limit before inserting new vessel
+            if len(self._ships) >= getattr(settings, "MAX_CACHED_VESSELS", 10000):
+                self._prune_cache_if_needed()
+
             # Create new vessel
             name = (ship_name or f"MMSI {mmsi_str}").strip()
             new_ship = ShipDetail(
@@ -384,35 +433,38 @@ class VesselCacheManager:
 
         existing = self._ships.get(ship_id)
         if existing:
-            updates: Dict[str, Any] = {"lastUpdate": timestamp, "is_live": True}
+            # In-place updates
+            existing.lastUpdate = timestamp
+            existing.is_live = True
             if name and name.strip() and name.strip() != "0":
-                updates["name"] = name.strip()
+                existing.name = name.strip()
             if callsign and callsign.strip():
-                updates["callsign"] = callsign.strip()
+                existing.callsign = callsign.strip()
             if imo and imo > 0:
-                updates["imo"] = imo
+                existing.imo = imo
             if ship_type:
-                updates["shipType"] = ship_type
+                existing.shipType = ship_type
             if length_m:
-                updates["length_m"] = length_m
+                existing.length_m = length_m
             if beam_m:
-                updates["beam_m"] = beam_m
+                existing.beam_m = beam_m
             if draught and draught > 0:
-                updates["draft_m"] = draught
+                existing.draft_m = draught
             if destination and destination.strip():
-                updates["destination_port"] = destination.strip()
+                existing.destination_port = destination.strip()
             if eta_str:
-                updates["eta"] = eta_str
+                existing.eta = eta_str
             if dim_a is not None:
-                updates["dimension_a"] = dim_a
-                updates["dimension_b"] = dim_b
-                updates["dimension_c"] = dim_c
-                updates["dimension_d"] = dim_d
-
-            updated = existing.model_copy(update=updates)
-            self._ships[ship_id] = updated
-            return updated
+                existing.dimension_a = dim_a
+                existing.dimension_b = dim_b
+                existing.dimension_c = dim_c
+                existing.dimension_d = dim_d
+            return existing
         else:
+            # Enforce fleet limit before inserting new vessel
+            if len(self._ships) >= getattr(settings, "MAX_CACHED_VESSELS", 10000):
+                self._prune_cache_if_needed()
+
             # Insert static placeholder until position arrives
             clean_name = (name or f"MMSI {mmsi_str}").strip()
             new_ship = ShipDetail(
@@ -457,16 +509,23 @@ class VesselCacheManager:
         min_speed: Optional[float] = None,
         max_speed: Optional[float] = None,
         only_live: Optional[bool] = None,
+        limit: Optional[int] = None,
     ) -> List[Ship]:
         """
         Retrieves vessels matching bounding box, search, and classification filters.
+        Strictly caps returned vessels to limit (maximum 10,000 vessels).
         """
+        max_cap = getattr(settings, "MAX_CACHED_VESSELS", 10000)
+        max_results = min(limit or max_cap, max_cap)
         results: List[Ship] = []
         search_lower = search.strip().lower() if search else None
         type_filter = ship_type.strip().lower() if ship_type else None
         operator_lower = operator.strip().lower() if operator else None
 
         for ship in self._ships.values():
+            if len(results) >= max_results:
+                break
+
             # Skip vessels without valid coordinates (lat=0, lon=0)
             if abs(ship.lat) < 0.001 and abs(ship.lon) < 0.001:
                 continue
@@ -475,7 +534,7 @@ class VesselCacheManager:
             if only_live is True and not ship.is_live:
                 continue
 
-            # Bounding box filter
+            # Bounding box filter (user view viewport)
             if lamin is not None and ship.lat < lamin:
                 continue
             if lamax is not None and ship.lat > lamax:

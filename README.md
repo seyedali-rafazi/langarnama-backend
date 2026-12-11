@@ -38,10 +38,10 @@ Copy `.env.example` to `.env`:
 cp .env.example .env
 ```
 
-Your `.env` comes preconfigured with the AISStream API key:
+Set your AISStream API key in `.env`:
 
 ```env
-AISSTREAM_API_KEY=4e9ffc8e2f1a92a58fc18d98651ad789d3a80501
+AISSTREAM_API_KEY=your_aisstream_api_key_here
 AISSTREAM_WS_URL=wss://stream.aisstream.io/v0/stream
 ```
 

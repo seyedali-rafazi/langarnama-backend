@@ -29,7 +29,7 @@ class Settings(BaseSettings):
 
     # AISStream.io Configuration (https://aisstream.io)
     AISSTREAM_API_KEY: Optional[str] = Field(
-        default="4e9ffc8e2f1a92a58fc18d98651ad789d3a80501",
+        default=None,
         validation_alias=AliasChoices("AISSTREAM_API_KEY", "api_key", "AIS_KEY")
     )
     AISSTREAM_WS_URL: str = "wss://stream.aisstream.io/v0/stream"
